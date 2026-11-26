@@ -69,15 +69,35 @@ if ((await exists(readyFile)) && (await readFile(readyFile, "utf8")).trim() === 
   await writeFile(path.join(workerDir, "package-lock.json"), spec.lock);
   log(`installing worker runtime ${spec.key} (mermaid-cli ${spec.mermaidCliVersion})`);
   const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  await run(npm, ["ci", "--omit=dev", "--no-fund", "--no-audit"], {
+  // npm 11 refuses an `allow-scripts` setting for project-scoped installs, and
+  // some hosts keep it in their user .npmrc. Strip that single key into a
+  // private copy so the rest of the user's config (registry mirrors) survives.
+  const npmArgs = ["ci", "--omit=dev", "--no-fund", "--no-audit"];
+  const userNpmrc = path.join(process.env.USERPROFILE || process.env.HOME || "", ".npmrc");
+  try {
+    const filtered = (await readFile(userNpmrc, "utf8"))
+      .split(/\r?\n/)
+      .filter((line) => !/^\s*allow-scripts\s*=/i.test(line))
+      .join("\n");
+    const isolated = path.join(workerDir, ".npmrc");
+    await writeFile(isolated, filtered);
+    npmArgs.push("--userconfig", isolated);
+  } catch {
+    // No user .npmrc on this host: nothing to isolate.
+  }
+  const npmEnv = {
+    ...process.env,
+    PUPPETEER_SKIP_DOWNLOAD: "1",
+    PUPPETEER_SKIP_CHROME_DOWNLOAD: "1",
+    PUPPETEER_SKIP_CHROME_HEADLESS_SHELL_DOWNLOAD: "1",
+  };
+  for (const key of Object.keys(npmEnv)) {
+    if (/^npm_config_allow[-_]scripts$/i.test(key)) delete npmEnv[key];
+  }
+  await run(npm, npmArgs, {
     cwd: workerDir,
     shell: process.platform === "win32",
-    env: {
-      ...process.env,
-      PUPPETEER_SKIP_DOWNLOAD: "1",
-      PUPPETEER_SKIP_CHROME_DOWNLOAD: "1",
-      PUPPETEER_SKIP_CHROME_HEADLESS_SHELL_DOWNLOAD: "1",
-    },
+    env: npmEnv,
   });
   await writeFile(readyFile, `${spec.key}\n`);
   log("worker runtime installed");
