@@ -40,7 +40,9 @@ function run(command, args, options) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       ...options,
-      shell: false,
+      // Windows cannot spawn .cmd shims (e.g. npm.cmd) without a shell: Node
+      // throws EINVAL. Callers opt in explicitly; everything else stays shell-free.
+      shell: options.shell ?? false,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";
@@ -69,6 +71,7 @@ if ((await exists(readyFile)) && (await readFile(readyFile, "utf8")).trim() === 
   const npm = process.platform === "win32" ? "npm.cmd" : "npm";
   await run(npm, ["ci", "--omit=dev", "--no-fund", "--no-audit"], {
     cwd: workerDir,
+    shell: process.platform === "win32",
     env: {
       ...process.env,
       PUPPETEER_SKIP_DOWNLOAD: "1",
